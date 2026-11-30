@@ -17,7 +17,11 @@ export type ImportedEvent = {
   status: "IN_A_MEETING" | "TEACHING";
 };
 // Bound expansion and reject, rather than silently truncate, oversized calendars.
-export function parseCalendar(text: string, now = new Date()): ImportedEvent[] {
+export function parseCalendar(
+  text: string,
+  now = new Date(),
+  range?: { start: Date; end: Date },
+): ImportedEvent[] {
   const root = new ICAL.Component(ICAL.parse(text));
   if (root.name !== "vcalendar")
     throw new Error("Upload a valid VCALENDAR file.");
@@ -87,12 +91,12 @@ export function parseCalendar(text: string, now = new Date()): ImportedEvent[] {
   const components = root.getAllSubcomponents("vevent");
   components.forEach(prepare);
   const events = components.map((c) => new ICAL.Event(c));
-  const from = DateTime.fromJSDate(now)
+  const from = range?.start ?? DateTime.fromJSDate(now)
     .setZone(ZONE)
     .minus({ months: 1 })
     .startOf("day")
     .toJSDate();
-  const until = DateTime.fromJSDate(now)
+  const until = range?.end ?? DateTime.fromJSDate(now)
     .setZone(ZONE)
     .plus({ years: 1 })
     .endOf("day")
@@ -117,7 +121,10 @@ export function parseCalendar(text: string, now = new Date()): ImportedEvent[] {
           "Calendar recurrence is too large. Export a smaller date range.",
         );
       const nominal = toDate(occurrence, event.component);
-      if (nominal > until) break;
+      // Display/calendar reads only need their requested interval. Import keeps
+      // its existing wider horizon. Still iterate earlier starts so events
+      // overlapping the lower boundary and RRULE COUNT remain correct.
+      if (range ? nominal >= until : nominal > until) break;
       const detail = event.getOccurrenceDetails(occurrence);
       if (detail.item.component.getFirstPropertyValue("status") === "CANCELLED")
         continue;
