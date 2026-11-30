@@ -41,6 +41,48 @@ test("active recurring occurrence is included when the lookup range starts mid-e
   assert.equal(rows[0].status, "OUT_OF_OFFICE");
   assert.equal(+rows[0].startTime, +first);
 });
+
+test("bounded reads do not expand thousands of occurrences after the requested window", () => {
+  const first = new Date("2026-11-29T11:00:00Z");
+  const series = { id: "long-series", title: "Daily", startTime: first, endTime: new Date(+first + 3600000), status: "TEACHING" as const, source: "MANUAL", recurrenceRule: "FREQ=DAILY;COUNT=5000", recurrenceExceptions: [] };
+  const end = new Date(+first + 86400000);
+  const rows = expandSeries([series], first, end);
+  assert.equal(rows.length, 1);
+  assert.equal(+rows[0].startTime, +first);
+});
+
+test("explicit calendar windows return only overlaps and exclude starts at the upper boundary", () => {
+  const rows = parseCalendar(calendar(event("RRULE:FREQ=DAILY;COUNT=5000")), now, {
+    start: new Date("2026-09-20T21:30:00Z"),
+    end: new Date("2026-09-21T21:00:00Z"),
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].startTime.toISOString(), "2026-09-20T21:00:00.000Z");
+});
+
+test("bounded reads retain COUNT history and exclusive range boundaries", () => {
+  const first = new Date("2026-11-29T11:00:00Z");
+  const series = { id: "counted", title: "Daily", startTime: first, endTime: new Date(+first + 3600000), status: "AVAILABLE" as const, source: "MANUAL", recurrenceRule: "FREQ=DAILY;COUNT=3", recurrenceExceptions: [] };
+  assert.equal(expandSeries([series], new Date(+first + 3 * 86400000), new Date(+first + 4 * 86400000)).length, 0);
+  assert.equal(expandSeries([series], new Date(+first + 3600000), new Date(+first + 86400000)).length, 0);
+});
+
+test("bounded reads include a long event overlapping the range", () => {
+  const first = new Date("2026-01-01T20:00:00Z");
+  const endTime = new Date("2026-05-01T20:00:00Z");
+  const series = { id: "long-event", title: "Research leave", startTime: first, endTime, status: "OUT_OF_OFFICE" as const, source: "MANUAL", recurrenceRule: "FREQ=YEARLY;COUNT=1", recurrenceExceptions: [] };
+  const at = new Date("2026-04-15T00:00:00Z");
+  assert.equal(expandSeries([series], at, new Date(+at + 1)).length, 1);
+});
+
+test("bounded reads preserve DST, cancellations and moves into a window", () => {
+  const first = new Date("2026-09-20T21:00:00Z");
+  const movedStart = new Date("2026-09-27T22:00:00Z");
+  const series = { id: "dst-series", title: "Weekly", startTime: first, endTime: new Date(+first + 3600000), status: "TEACHING" as const, source: "MANUAL", recurrenceRule: "FREQ=WEEKLY;COUNT=3", recurrenceExceptions: [{ occurrenceStart: new Date("2026-10-04T20:00:00Z"), cancelled: false, title: "Moved", startTime: movedStart, endTime: new Date(+movedStart + 3600000), status: null }] };
+  const rows = expandSeries([series], new Date("2026-09-27T00:00:00Z"), new Date("2026-09-28T00:00:00Z"));
+  assert.deepEqual(rows.map(row => row.startTime.toISOString()), ["2026-09-27T20:00:00.000Z", movedStart.toISOString()]);
+  assert.equal(expandSeries([series], new Date("2026-10-04T00:00:00Z"), new Date("2026-10-05T00:00:00Z")).length, 0);
+});
 test("moved recurrence exceptions appear at their replacement time and preserve COUNT", () => {
   const first = new Date("2026-02-01T20:00:00Z");
   const nominal = new Date("2026-02-02T20:00:00Z");
